@@ -315,7 +315,7 @@ class World(object):
             if self.obstacles_present:
                 # CONE(self.worldcarla,"static.prop.trafficcone01",self.lapcount)
                 remove_CONE(self.world, "cone_bob")
-                print("spawning cones: ","ConeLap"+str(self.lapcount)+".txt")
+                # print("spawning cones: ","ConeLap"+str(self.lapcount)+".txt")
                 spawn_CONE(self.world, "static.prop.trafficcone01", "cone_bob", "/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ConeLap"+str(self.lapcount)+".txt" )
 
                 
@@ -708,8 +708,8 @@ class Agent():
         self.brake_gain = 1
         self.prev_road_id = 2
 
-        self.road_waypoint_array = np.loadtxt("Road_Start_and_ends.txt",delimiter=" ").astype(np.int64)
         self.route = np.loadtxt("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route.csv",float,delimiter=",")
+
         self.obj = args.obstacles
         self.over_distance = 20
 
@@ -725,16 +725,12 @@ class Agent():
         self.weight_array = list(map(lambda x: .75 if (x == 'B' or x=='D') else x, self.weight_array))
         self.weight_array = list(map(lambda x: 0 if (x == 'E') else x, self.weight_array))
         self.weight_array = list(map(lambda x: 1 if (x == 'F') else x, self.weight_array))
-        print(self.weight_array)
+        
         
         self.weight = 0
 
         self.lap_count = 0
 
-
-        self.current_route_segment = 72
-        # self.x_route = np.load('/home/labstudent/carla/PythonAPI/isacc_gh_testing/x_route.npy')
-        # self.y_route = np.load('/home/labstudent/carla/PythonAPI/isacc_gh_testing/y_route.npy')
         self.route_path = np.loadtxt("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route_path.csv",float,delimiter=",")
         self.x_route = self.route_path[:,0]
         self.y_route = self.route_path[:,1]
@@ -753,7 +749,6 @@ class Agent():
         # print(controls.steer,"590")
 
         controls,self.in_control = self.pd_controller(controls,world)
-        # print(controls.steer,"593")
 
         return controls
     

@@ -1,5 +1,7 @@
 #!/usr/bin/env python
 
+#This is the test file
+
 # Copyright (c) 2019 Intel Labs
 #
 # This work is licensed under the terms of the MIT license.
@@ -150,10 +152,13 @@ def get_actor_display_name(actor, truncate=250):
 
 
 class World(object):
-    def __init__(self, carla_world, hud, actor_filter, args):
+    def __init__(self, carla_world, hud, agent,actor_filter, args):
         self.world = carla_world
         self.hud = hud
         self.player = None
+        self.agent = agent
+
+        self.map=self.world.get_map()
 
         self.collision_sensor = None
         self.lane_invasion_sensor = None
@@ -165,12 +170,19 @@ class World(object):
         
         self.obstacles = args.obstacles
         self.obstacles_present = args.obstacles_present
+
+        self.vehicle_spawn=self.map.get_waypoint_xodr(map_config.vehicle_spawn_roadid,map_config.vehicle_spawn_laneid,map_config.vehicle_spawn_S)
+        self.lap_start=self.map.get_waypoint_xodr(map_config.lap_start_roadid,map_config.lap_start_laneid,map_config.lap_start_S)
+        self.vehicle_spawn_transform = self.vehicle_spawn.transform
+        self.vehicle_spawn_transform.location.z +=2
+        self.vehicle_spawn_transform.rotation.yaw =0
         
         self._actor_filter = actor_filter
         # print("init()")
         self.restart()
         self.world.on_tick(hud.on_world_tick)
         self.make_nice_weather()
+
 
     def restart(self):
         # Keep same camera config if the camera manager exists.
@@ -187,7 +199,7 @@ class World(object):
             blueprint.set_attribute('color', "196,30,58")
         # Spawn the player.
         if self.player is not None:
-            spawn_point = carla.Transform(carla.Location(x=-49.1, y=-194.5, z=1), carla.Rotation(yaw=0))
+            
             """
             spawn_point = self.player.get_transform()
             spawn_point.location.z += 2.0
@@ -195,7 +207,7 @@ class World(object):
             spawn_point.rotation.pitch = 0.0
             """
             self.destroy()
-            self.player = self.world.try_spawn_actor(blueprint, spawn_point)
+            self.player = self.world.try_spawn_actor(blueprint, self.vehicle_spawn_transform)
             
         while self.player is None:
             """
@@ -203,9 +215,9 @@ class World(object):
             spawn_point = random.choice(spawn_points) if spawn_points else carla.Transform()
             self.player = self.world.try_spawn_actor(blueprint, spawn_point)
             """
-            spawn_point = carla.Transform(carla.Location(x=-49.1, y=-194.5, z=0.2), carla.Rotation(yaw=0))
+            
             blueprint_library = self.world.get_blueprint_library()
-            self.player = self.world.try_spawn_actor(blueprint, spawn_point)
+            self.player = self.world.try_spawn_actor(blueprint, self.vehicle_spawn_transform)
 
         if self.obstacles_present:
             spawn_CONE(self.world, "static.prop.trafficcone01", "cone_bob", "/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ConeLap0.txt" )
@@ -223,6 +235,11 @@ class World(object):
         actor_type = get_actor_display_name(self.player)
         self.hud.notification(actor_type)
 
+        self.lapcount=0
+        self.simtime = self.hud.simulation_time
+        self.simulation_file()
+        
+
     def next_weather(self, reverse=False):
         self._weather_index += -1 if reverse else 1
         self._weather_index %= len(self._weather_presets)
@@ -233,6 +250,9 @@ class World(object):
     def tick(self, clock):
         # print("World Tick")
         self.hud.tick(self, clock)
+        if self.hud.simulation_time-self.simtime>1:#Change to change the time between checks of being within the start zone
+            self.simtime=self.hud.simulation_time
+            self.simulation_file()
 
     def render(self, display):
         self.camera_manager.render(display)
@@ -264,6 +284,43 @@ class World(object):
                 sensor.destroy()
         if self.player is not None:
             self.player.destroy()
+
+    def simulation_file(self):
+        current_pos = self.player.get_location()
+        if current_pos.distance(self.lap_start.transform.location) < 10.0:
+            self.lapcount += 1
+            self.agent.current_segment = 0
+            self.agent.pp.pure_pursuit.update_lapcount()
+
+            #Trial Specific Get over distance and shared autonomy weights
+            self.agent.over_distance = self.agent.over_distance_array[(self.lapcount-1)%4]
+            self.agent.weight = self.agent.weight_array[(self.lapcount-1)%4]
+            print(self.agent.weight)
+            
+            print('Lap ' + str(self.lapcount)) #active print
+            if self.lapcount > 4:
+                print("Simulation over, please hit CTRL+C on the terminal to exit the vehicle.")
+            
+                # #TREETREE
+                t = self.player.get_transform()
+                
+                cone_library = self.world.get_blueprint_library()
+                cone = cone_library.find("static.prop.fountain")
+                cone.set_attribute('role_name', 'tree')
+                this_cone = self.world.spawn_actor(cone,t)
+                this_cone.set_enable_gravity(False) #Turn this back on
+                this_cone.set_simulate_physics(False)
+                
+                
+            if self.obstacles_present:
+                # CONE(self.worldcarla,"static.prop.trafficcone01",self.lapcount)
+                remove_CONE(self.world, "cone_bob")
+                print("spawning cones: ","ConeLap"+str(self.lapcount)+".txt")
+                spawn_CONE(self.world, "static.prop.trafficcone01", "cone_bob", "/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ConeLap"+str(self.lapcount)+".txt" )
+
+                
+
+            self.simtime+=30 #Change to change the time it roughly takes to get out of the start zone
 
 # ==============================================================================
 # -- DualControl -----------------------------------------------------------
@@ -652,7 +709,7 @@ class Agent():
         self.prev_road_id = 2
 
         self.road_waypoint_array = np.loadtxt("Road_Start_and_ends.txt",delimiter=" ").astype(np.int64)
-        self.route = np.loadtxt("route.csv",float,delimiter=",")
+        self.route = np.loadtxt("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route.csv",float,delimiter=",")
         self.obj = args.obstacles
         self.over_distance = 20
 
@@ -668,11 +725,19 @@ class Agent():
         self.weight_array = list(map(lambda x: .75 if (x == 'B' or x=='D') else x, self.weight_array))
         self.weight_array = list(map(lambda x: 0 if (x == 'E') else x, self.weight_array))
         self.weight_array = list(map(lambda x: 1 if (x == 'F') else x, self.weight_array))
+        print(self.weight_array)
         
         self.weight = 0
 
         self.lap_count = 0
-        self.current_route_segment = self.route[0]
+
+
+        self.current_route_segment = 72
+
+        self.route_path = np.loadtxt("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route_path.csv",float,delimiter=",")
+        self.x_route = self.route_path[:,0]
+        self.y_route = self.route_path[:,1]
+
         return
     
     def act(self,controls,world):
@@ -724,100 +789,128 @@ class Agent():
         # Find (number) waypoints from the vehicle forward along the map
         # If inclusive is not None, waypoints must be in list inclusive
         #This is currently creating a lot of lag, needs 200 waypoints to increase chances of finding one in the list already, but the searching is slow, could use improvement
+        
         nwp = map.get_waypoint(vehicle.get_location(),project_to_road=True,lane_type=(carla.LaneType.Driving)) # Nearest waypoint to vehicle
 
         waypoints = [nwp]
-        index=-1
-        temp_var = False
         locations = np.zeros(shape=(number,4))
         locations[:,3] = 1
-        # print(nwp.is_junction, nwp.road_id, self.prev_road_id != nwp.road_id)
-        if nwp.is_junction and nwp.road_id != 1959:
-            if self.prev_road_id in [4,3,2,1]:
-                next_road = self.prev_road_id -1
-                prev_road_loc_index = 1
-                next_road_loc_index = 4
-            elif self.prev_road_id in [65,66,67,68]:
-                next_road = self.prev_road_id +1
-                prev_road_loc_index = 4
-                next_road_loc_index = 1
-            elif self.prev_road_id == 0:
-                next_road = 65
-                prev_road_loc_index = 1
-                next_road_loc_index = 1
-            elif self.prev_road_id == 69:
-                next_road = 4
-                next_road_loc_index = 4
-                prev_road_loc_index = 4
-            else:
-                print("Logic Error line 717") #active print
-            next_road_index = np.where(self.road_waypoint_array[:,0]==next_road)[0][0]
-            prev_road_index = np.where(self.road_waypoint_array[:,0]==self.prev_road_id)[0][0]
-            locations[:,0]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index],self.road_waypoint_array[next_road_index,next_road_loc_index],number)+nwp.transform.location.x-self.road_waypoint_array[prev_road_index,prev_road_loc_index]
-
-            locations[:,1]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index+1],self.road_waypoint_array[next_road_index,next_road_loc_index+1],number)+nwp.transform.location.y-self.road_waypoint_array[prev_road_index,prev_road_loc_index+1]
-            locations[:,2]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index+2],self.road_waypoint_array[next_road_index,next_road_loc_index+2],number)+nwp.transform.location.z
-          
-        else:
-            if nwp.road_id in [0,1,2,3,4,65,66,67,68,69] and self.prev_road_id != nwp.road_id:
-                self.prev_road_id = nwp.road_id
-
-            wps = nwp.next_until_lane_end(max_dist/number)
-            # print(len(wps) < number)
-            if len(wps) < number:
-                for i in range(len(wps)):
-                    waypoint_next = wps[i]
-                    carla_loc = waypoint_next.transform.location
-                    loc_4 = [carla_loc.x,carla_loc.y,carla_loc.z,1] 
-                    locations[i,:] = np.array(loc_4)
-                if self.prev_road_id in [4,3,2,1]:
-                    next_road = self.prev_road_id -1
-                    prev_road_loc_index = 1
-                    next_road_loc_index = 4
-                elif self.prev_road_id in [65,66,67,68]:
-                    next_road = self.prev_road_id +1
-                    prev_road_loc_index = 4
-                    next_road_loc_index = 1
-                elif self.prev_road_id == 0:
-                    next_road = 65
-                    prev_road_loc_index = 1
-                    next_road_loc_index = 1
-                elif self.prev_road_id == 69:
-                    next_road = 4
-                    next_road_loc_index = 4
-                    prev_road_loc_index = 4
-                else:
-                    print("Logic Error line 753") #active print
-                if nwp.road_id != 68:
-                    next_road_index = np.where(self.road_waypoint_array[:,0]==next_road)[0][0]
-                    prev_road_index = np.where(self.road_waypoint_array[:,0]==self.prev_road_id)[0][0]
-
-                    locations[len(wps):,0]=np.linspace(carla_loc.x,self.road_waypoint_array[next_road_index,next_road_loc_index],number)[:number-len(wps)]
-
-                    locations[len(wps):,1]=np.linspace(carla_loc.y,self.road_waypoint_array[next_road_index,next_road_loc_index+1],number)[:number-len(wps)]
-                    locations[len(wps):,2]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index+2],self.road_waypoint_array[next_road_index,next_road_loc_index+2],number-len(wps))+nwp.transform.location.z
-                    # print(locations[-10:,:2])
-                else:
-                    next_road_index = np.where(self.road_waypoint_array[:,0]==next_road)[0][0]
-                    prev_road_index = np.where(self.road_waypoint_array[:,0]==self.prev_road_id)[0][0]
-                    locations[len(wps):,0]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index],self.road_waypoint_array[next_road_index,next_road_loc_index],number-len(wps))+nwp.transform.location.x-self.road_waypoint_array[prev_road_index,prev_road_loc_index]
-
-                    locations[len(wps):,1]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index+1],self.road_waypoint_array[next_road_index,next_road_loc_index+1],number-len(wps))+nwp.transform.location.y-self.road_waypoint_array[prev_road_index,prev_road_loc_index+1]
-                    
-                    locations[len(wps):,2]=np.linspace(self.road_waypoint_array[prev_road_index,prev_road_loc_index+2],self.road_waypoint_array[next_road_index,next_road_loc_index+2],number-len(wps))+nwp.transform.location.z
-
-                    locations[len(wps):,1]=self.road_waypoint_array[prev_road_index,prev_road_loc_index+1]*np.ones(number-len(wps))+nwp.transform.location.y-self.road_waypoint_array[prev_road_index,prev_road_loc_index+1]
-                
-            else:
-                for i in range(number):
-                    waypoint_next = wps[i]
-                    carla_loc = waypoint_next.transform.location
-                    loc_4 = [carla_loc.x,carla_loc.y,carla_loc.z,1] 
-                    locations[i,:] = np.array(loc_4)
+        road_ind = np.where(np.int16(self.route[:,0])==int(nwp.road_id))[0]
+                            
+        lane_ind = road_ind[np.where(np.sign(self.route[road_ind,1])==np.sign(nwp.lane_id))[0]]
+        # print()
+        # print(nwp.road_id,nwp.lane_id)
+        if len(lane_ind)<1:
+            # print("Not currently on route", nwp.lane_id, nwp.road_id)
         
+            #Off self.route
+            d = np.sqrt((self.x_route-nwp.transform.location.x)**2+(self.y_route-nwp.transform.location.y)**2)
+            clostet_point = np.where(d == np.min(d))[0][0]
+            # print(d.shape,d.min())
+            # print(self.x_route[clostet_point])
+            clostet_point_loc = vehicle.get_location()
+            # print(clostet_point_loc)
+            clostet_point_loc.x = float(self.x_route[clostet_point])
+            clostet_point_loc.y=float(self.y_route[clostet_point])
+            # print(clostet_point_loc)
+            
+            
+            nwp = map.get_waypoint(clostet_point_loc,project_to_road=True,lane_type=(carla.LaneType.Driving)) # Nearest waypoint to vehicle
+            nwp = map.get_waypoint_xodr(int(self.route_path[clostet_point,2]),int(self.route_path[clostet_point,3]),self.route_path[clostet_point,4])
+
+            # print("nwp")
+
+            road_ind = np.where(np.int16(self.route[:,0])==int(nwp.road_id))[0]
+            # print("road_ind",nwp.road_id, int(self.route_path[clostet_point,2]))
+            lane_ind = road_ind[np.where(np.sign(self.route[road_ind,1])==np.sign(nwp.lane_id))[0]]
+            # print("road_ind",nwp.lane_id, int(self.route_path[clostet_point,3]))
+            # print("lane_ind")
+        
+        route_index = lane_ind[0]
+        # print("route index",route_index)
+                    
+                    
+
+
+        wps = nwp.next_until_lane_end(max_dist/number)
+        for i in range(min(len(wps),number)):
+                waypoint_next = wps[i]
+                
+                if self.route[route_index,2] < self.route[route_index,3]:
+                    if waypoint_next.s > self.route[route_index,3]:
+                        i-=1
+                        # print("Done with this segment (up)")
+                        break
+                else:
+                    if waypoint_next.s < self.route[route_index,3]:
+                        i-=1
+                        # print("Done with this segment (down)")
+                        break
+                carla_loc = waypoint_next.transform.location
+                loc_4 = [carla_loc.x,carla_loc.y,carla_loc.z,1] 
+                locations[i,:] = np.array(loc_4)
+        i+=1
+        i1=0
+
+        if i < number:
+                # print("Additional Segments")
+                
+                road_ind = np.where(np.int16(self.route[:,0])==int(nwp.road_id))[0]
+                            
+                lane_ind = road_ind[np.where(np.sign(self.route[road_ind,1])==np.sign(nwp.lane_id))[0]]
+                            
+                # print(nwp.road_id,road_ind)
+                if len(lane_ind) > 0:
+                        route_index = (lane_ind[0]+1)%(np.size(self.route[:,0]))
+                        while i < number:
+                                nwp = map.get_waypoint_xodr(int(self.route[route_index,0]),int(self.route[route_index,1]),self.route[route_index,2])
+                                # print(int(self.route[route_index,0]),int(self.route[route_index,1]),self.route[route_index,2])
+                                try:
+                                        nwp.road_id
+                                except:
+                                        nwp = map.get_waypoint_xodr(int(self.route[route_index,0]),int(self.route[route_index,1]),self.route[route_index,2]-1)
+
+                                try:
+                                        wps = nwp.next_until_lane_end(max_dist/number)
+                                except:
+                                        wps = nwp.previous_until_lane_start(max_dist/number)
+                                j=i
+                                for j in range(i,min(len(wps)+i,number)):
+                                        waypoint_next = wps[j-i]
+                                        if self.route[route_index,2] < self.route[route_index,3]:
+                                            if waypoint_next.s > self.route[route_index,3]:
+                                                j-=1
+                                                break
+                                        else:
+                                            if waypoint_next.s < self.route[route_index,3]:
+                                                j-=1
+                                                break
+                                        carla_loc = waypoint_next.transform.location
+                                        loc_4 = [carla_loc.x,carla_loc.y,carla_loc.z,1] 
+                                        locations[j,:] = np.array(loc_4)
+                                i=j+1
+                                i1+=1
+                                # print(i)
+                                
+                                route_index = (route_index+1)%(np.size(self.route[:,0]))
+                                
+                else:
+                                            
+                        
+                        # print("Off Route 2")
+                        delta_x = np.arctan2(locations[i-1,1]-locations[i-2,1],locations[i-1,0]-locations[i-2,0])
+                        extr_dist = max_dist-i*max_dist/number
+                        locations[i:,0] = np.linspace(0,extr_dist*np.cos(delta_x),number-i)+locations[i-1,0]
+                        locations[i:,1] = np.linspace(0,extr_dist*np.sin(delta_x),number-i)+locations[i-1,1]
+                        locations[i:,2] = locations[i-1,2]
+                        
+                
+                
+
+
         # Get vehicle matrix
         mat = np.array(vehicle.get_transform().get_inverse_matrix())
-        
+        # print(locations)
         waypoints = locations
         
         body_waypoints = np.zeros(shape=(len(waypoints),2))
@@ -1224,7 +1317,7 @@ class CameraManager(object):
         self._camera_transforms = [
             carla.Transform(carla.Location(x=2.45, z=0.8), carla.Rotation(pitch=-30)), # Hood Cam
             carla.Transform(carla.Location(x=0.15,y=-0.4, z=1.2)), # Head Cam
-            carla.Transform(carla.Location(x=-5,z=3),carla.Rotation(pitch=-30))]
+            carla.Transform(carla.Location(x=-5,z=3),carla.Rotation(pitch=-30)),carla.Transform(carla.Location(x=1,z=10),carla.Rotation(pitch=-90)),carla.Transform(carla.Location(x=1,z=50),carla.Rotation(pitch=-90))]
         ########################################################################
         self.transform_index = 1
         self.sensors = [
@@ -1312,84 +1405,18 @@ class CameraManager(object):
             self.surface = pygame.surfarray.make_surface(array.swapaxes(0, 1))
         if self.recording:
             image.save_to_disk('_out/%08d' % image.frame)
-#Lap Tracking
-class Lapping():
-    def __init__(self,worldobject,worldcarla,simtime,agent):
-        """A function to intialize an Obstacles spawing object
-        
-        Given: 
-        worldobject: The world as the object class defined in this file
-        worldcarla: The carla world object
-        """
-        
-        self.worldobject=worldobject
-        self.obstacles_present = worldobject.obstacles_present
-        self.worldcarla=worldcarla
-        self.lapcount=0
-        self.vehicle=self.worldobject.player
-        self.map=self.worldcarla.get_map()
-        self.simtime=simtime
-        self.agent=agent
-        # print("Prespawn")
-        self.vehicle_spawn=self.map.get_waypoint_xodr(map_config.vehicle_spawn_roadid,map_config.vehicle_spawn_laneid,map_config.vehicle_spawn_S)
-        # print("Spawn")
-        
-        #self.reset(object_type, spawn_index)     
-        
-        
 
-        
-        
-    def simulation_file(self):
-        current_pos = self.vehicle.get_location()
-        if current_pos.distance(self.vehicle_spawn.transform.location) < 10.0:
-            self.lapcount += 1
-            self.agent.lap_count +=1 
-            # self.agent.current_segment = 0
-
-            #Trial Specific Get over distance and shared autonomy weights
-            self.agent.over_distance = self.agent.over_distance_array[(self.lapcount-1)%4]
-            self.agent.weight = self.agent.weight_array[(self.lapcount-1)%4]
-            print(self.agent.weight)
-            
-            print('Lap ' + str(self.lapcount)) #active print
-            if self.lapcount > 4:
-                print("Simulation over, please hit CTRL+C on the terminal to exit the vehicle.")
-            
-                # #TREETREE
-                t = self.worldobject.player.get_transform()
-                
-                cone_library = self.worldcarla.get_blueprint_library()
-                cone = cone_library.find("static.prop.fountain")
-                cone.set_attribute('role_name', 'tree')
-                this_cone = self.worldcarla.spawn_actor(cone,t)
-                this_cone.set_enable_gravity(False) #Turn this back on
-                this_cone.set_simulate_physics(False)
-                
-                
-            if self.obstacles_present:
-                # CONE(self.worldcarla,"static.prop.trafficcone01",self.lapcount)
-                remove_CONE(self.worldcarla, "cone_bob")
-                spawn_CONE(self.worldcarla, "static.prop.trafficcone01", "cone_bob", "/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ConeLap"+str(self.lapcount)+".txt" )
-
-                
-
-            self.simtime+=30 #Change to change the time it roughly takes to get out of the start zone
-            
-                
-    def timer(self,time):
-        if time-self.simtime>1:#Change to change the time between checks of being within the start zone
-            self.simtime=time
-            return True
-        else:
-            return False
-            
 #=============================================
 # -- game_loop() ---------------------------------------------------------------
 # ==============================================================================
 
 
 def game_loop(args):
+    """
+    Main loop of the simulation. It handles updating all the HUD information,
+    ticking the agent and, if needed, the world.
+    """
+
     pygame.init()
     pygame.font.init()
     world = None
@@ -1403,35 +1430,29 @@ def game_loop(args):
             pygame.HWSURFACE | pygame.DOUBLEBUF)
 
         hud = HUD(args.width, args.height)
-        world = World(client.get_world(), hud, args.filter, args)
 
+        #Added
+        agent = Agent(args)
+
+        world = World(client.get_world(), hud, agent, args.filter, args)
+
+        #Change camera to driver view
         world.camera_manager.toggle_camera()
 
-        # print("Created World, check")
+        
 
-        agent = Agent(args)
-        # print("Agent, check")
         controller = BlendedControl(world,agent,args.weight)
-        # print("Controller, check")
+        
+        #Update the hud with the controller
         hud.add_controller(controller)
-        # print("Controller hud, ")
-        lap=Lapping(world,client.get_world(),hud.simulation_time,agent)
-        # print("Lap")
-        lap.simulation_file()
-        # print("Lap sim file, check")/
+        
         clock = pygame.time.Clock()
-        interval=1000
-        elapsed=0
-        timer=False
         while True:
-            # print("Loop start")/
             dt = clock.tick_busy_loop(60)
            
             if controller.parse_events(world, clock):
                 return
-            if lap.timer(hud.simulation_time):
-                lap.simulation_file()
-            # print("World.tick")
+            
             world.tick(clock)
             world.render(display)
             pygame.display.flip()
@@ -1482,6 +1503,8 @@ def main():
         metavar='PATTERN',
         default='vehicle.*',
         help='actor filter (default: "vehicle.*")')
+    
+    #Thea added args
     argparser.add_argument(
         '-w', '--weight',
         default=1,
@@ -1505,7 +1528,6 @@ def main():
   
     
     args = argparser.parse_args()
-    print(args.obstacles) #active print
 
     args.width, args.height = [int(x) for x in args.res.split('x')]
 

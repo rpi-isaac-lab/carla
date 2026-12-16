@@ -28,26 +28,25 @@ import time
 import math
 import map_config
 
-def CONE(world):
+def CONE(locationfile):
     """
-        Cone cone cone cone cone cone cone... 
-        Cone cone. Cone cone cone cone cone.
+        
     """
 
-    waypointroadids=np.loadtxt('/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ExactObjectWaypointsRoadIDs.csv',int,skiprows=1)
-    waypointlaneids=np.loadtxt('/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ExactObjectWaypointsLaneIDs.csv',int,skiprows=1)
-    waypointdistances=np.loadtxt('/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ExactObjectWaypointsS.csv',float,skiprows=1)
     
-    map = world.get_map()
 
     bloack_array = []
+    try:
+        
+        obslocs = np.loadtxt(locationfile,delimiter=',')
+    except:
+        print("Error, File not Found, Obj locations unknown to controller")
+        print(locationfile)
+        return bloack_array
+    
 
-    for i in range(len(waypointroadids)):
-        # if not i in [4,8,11,12,13]:
-        waypoint = map.get_waypoint_xodr(int(waypointroadids[i]), int(waypointlaneids[i]), float(waypointdistances[i]))
-        if waypoint:
-            spawn = waypoint.transform
-            bloack_array.append([spawn.location.x,spawn.location.y])
+    for i in range(len(obslocs)):
+        bloack_array.append([obslocs[i,0],obslocs[i,1]])
     
     return bloack_array
 
@@ -117,14 +116,14 @@ class PurePursuit:
         self.vehicle = None
         self.lanesensor = None
         self.laneinvade = False
-        self.blocked_points = CONE(self.world)
-        self.blocked_points_index = [[4, 3, 17, 11], [2, 19, 0, 5], [24, 22, 14, 6], [7, 16, 25, 21]]
         
 
         self.lapcount=0
+        self.blocked_points = CONE("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ConeLap"+str(self.lapcount)+".txt" )
         self.map = self.world.get_map()
         self.vehicle_spawn_loc=self.map.get_waypoint_xodr(map_config.vehicle_spawn_roadid,map_config.vehicle_spawn_laneid,map_config.vehicle_spawn_S).transform.location
         self.current_blocked = [4,3,17,11]
+        
         self.spawn_index = -5  
         self.simtime = time.time()
         self.new_object_feild = True
@@ -189,7 +188,7 @@ class PurePursuit:
         
         self.lapcount += 1
         
-        self.current_blocked = self.blocked_points_index[int((self.lapcount-1)%4)]
+        self.blocked_points = CONE("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/ConeLap"+str(self.lapcount)+".txt" )
         self.simtime=time.time()#Change to change the time it roughly takes to get out of the start zone
         
         self.start_time = time.time()
@@ -329,9 +328,9 @@ class PurePursuit:
         left_change_avaliable = ((nwp.lane_change==2 or nwp.lane_change ==3) and nwp.left_lane_marking.type == 1)
 
         object_detected = False        
+        self.near_obj = []
         
-        for i in self.current_blocked:
-            point =  self.blocked_points[i]
+        for point in self.blocked_points:
             dis_from_object_x = (t.location.x - point[0])+.5*v.x
             dis_from_object_y = (t.location.y - point[1])+.5*v.y
 
@@ -342,7 +341,7 @@ class PurePursuit:
             if math.sqrt(dis_from_object_x**2+dis_from_object_y**2) < xcat: #obstacle bounding box
             
                 object_detected = True
-                self.near_obj = i
+                self.near_obj.append(point)
 
                 if self.new_object_feild:
                     # print("Object Detected, id: " + str(i))
@@ -356,26 +355,25 @@ class PurePursuit:
 
         if object_detected:
             # print("Approaching, id: " + str(self.near_obj))
-            point =  self.blocked_points[self.near_obj]
-            dis_from_object_x = (t.location.x - point[0])+.5*v.x
-            dis_from_object_y = (t.location.y - point[1])+.5*v.y
-            if self.near_obj in self.unknown_obj:
-                return 0
-            
-            if math.sqrt(dis_from_object_x**2+dis_from_object_y**2) < over_distance:
-                # print("Over_distance fufilled")
-                if left_change_avaliable and not right_change_avaliable:
-                    return -2
-                elif right_change_avaliable:
-                    return 0
-                elif self.laneinvade:
-                    return -1
+            for point in self.near_obj:
+                dis_from_object_x = (t.location.x - point[0])+.5*v.x
+                dis_from_object_y = (t.location.y - point[1])+.5*v.y
+                
+                
+                if math.sqrt(dis_from_object_x**2+dis_from_object_y**2) < over_distance:
+                    # print("Over_distance fufilled")
+                    if left_change_avaliable and not right_change_avaliable:
+                        return -2
+                    elif right_change_avaliable:
+                        return 0
+                    elif self.laneinvade:
+                        return -1
+                    else:
+                        # print("Traffic Rules Broken")
+                        return -2
                 else:
-                    # print("Traffic Rules Broken")
-                    return -2
-            else:
-                # print("Over_distance not fufilled",math.sqrt(dis_from_object_x**2+dis_from_object_y**2) , over_distance)
-                return 0
+                    # print("Over_distance not fufilled",math.sqrt(dis_from_object_x**2+dis_from_object_y**2) , over_distance)
+                    return 0
         else:
             if right_change_avaliable: #Default position is right lane
                 return 2

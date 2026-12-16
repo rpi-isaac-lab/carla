@@ -34,7 +34,8 @@ def circle_line_segment_intersection(circle_center, circle_radius, pt1, pt2, ful
     (p1x, p1y), (p2x, p2y), (cx, cy) = pt1, pt2, circle_center
     (x1, y1), (x2, y2) = (p1x - cx, p1y - cy), (p2x - cx, p2y - cy)
     dx, dy = (x2 - x1), (y2 - y1)
-    dr = (dx ** 2 + dy ** 2)**.5
+    dr = max(.0001,(dx ** 2 + dy ** 2)**.5)
+    
     big_d = x1 * y2 - x2 * y1
     discriminant = circle_radius ** 2 * dr ** 2 - big_d ** 2
 

@@ -58,6 +58,7 @@ class Waypoint_Finder(object):
 		self.world.on_tick(self.on_tick)
 		
 		self.vehicle_spawn=self.map.get_waypoint_xodr(map_config.vehicle_spawn_roadid,map_config.vehicle_spawn_laneid,map_config.vehicle_spawn_S)
+		self.lap_start=self.map.get_waypoint_xodr(map_config.lap_start_roadid,map_config.lap_start_laneid,map_config.lap_start_S)
 		self.timing=0
 		self.lapcount=0
 
@@ -219,7 +220,7 @@ class Waypoint_Finder(object):
 
 					if self.timer(curr_time):
 						current_pos = vehicle.get_location()
-						if current_pos.distance(self.vehicle_spawn.transform.location) < 10.0:
+						if current_pos.distance(self.lap_start.transform.location) < 10.0:
 							self.lapcount += 1
 							self.timing+=30
 							self.pp.pure_pursuit.update_lapcount()
@@ -248,6 +249,8 @@ class Waypoint_Finder(object):
 						
 					try:
 						# waypoint27 = self.world.get_map().get_waypoint(vehicle.get_location(),project_to_road=True, lane_type=(carla.LaneType.Driving))
+						# wloc = waypoint27.get_left_lane().transform
+
 						far_point = nwp.next(20)[0].transform.location
 						self.far_point_x = far_point.x
 						self.far_point_y = far_point.y
