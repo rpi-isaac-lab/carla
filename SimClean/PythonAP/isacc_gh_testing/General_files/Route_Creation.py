@@ -3,6 +3,7 @@ import os
 import sys
 import glob
 import matplotlib.pyplot as plt
+import networkx as nx
 
 try:
     this_dir = os.path.dirname(os.path.abspath(__file__))
@@ -17,99 +18,212 @@ except IndexError:
 
 sys.path.append(os.path.join(this_dir,"..","Data"))
 
-topology_file = os.path.join(this_dir,"..","Data") + '/MapTopology.csv'
-road_waypoints_file = os.path.join(this_dir,"..","Data") + '/RoadNetwork.csv'
+G = nx.read_gml(this_dir+"/TopologyMap.gml")
 
-topology = np.loadtxt(topology_file,delimiter=',', skiprows=1)
-road_waypoints = np.loadtxt(road_waypoints_file,delimiter=',', skiprows=1,dtype=str)
+road_waypoints_file = "/home/labstudent/carla/ParticipantData/T0/Katie_Logger_Route.csv"
+
+f1 = open(road_waypoints_file)
+f2 = f1.read()
+n = f2.count('\n')
+f1.close()
+
+road_waypoints = np.loadtxt(road_waypoints_file,delimiter=',', skiprows=1,dtype=str,max_rows=int(n-1))
 
 #Drop all Junction Roads
 ind = np.where(road_waypoints[:,-1] == 'False')[0]
-road_waypoints = road_waypoints[ind,:-1]
 
-unique_roads, unique_roads_ind = np.unique(road_waypoints[:,2],True)
-unique_roads_ind = np.sort(unique_roads_ind)
+road_waypoints = road_waypoints[ind]
 
+waypoints_road_ids = np.int8(road_waypoints[:,-4])
+waypoints_lane_ids = np.int8(road_waypoints[:,-3])
+waypoints_road_S = np.float16(road_waypoints[:,-2])
+waypoints_time = np.float16(road_waypoints[:,0])
 
-road_ids = np.int8(road_waypoints[unique_roads_ind,2])
-road_starts = np.float16(road_waypoints[unique_roads_ind,3])
+waypoint_str = []
+for i in range(waypoints_road_ids.size):
+    waypoint_str.append("R"+str(waypoints_road_ids[i])+"L"+str(waypoints_lane_ids[i]))
 
-road_ends = np.float16(road_waypoints[unique_roads_ind-1,3])
+waypoint_index = [0]
+waypoint_index2 = [-1]
+for i in range(1,len(waypoint_str)):
+    if waypoint_str[i] != waypoint_str[i-1]:
+        waypoint_index.append(i)
+        waypoint_index2.append(i-1)
+
+unique_roads_ind=waypoint_index
+
+road_ids = waypoints_road_ids[unique_roads_ind]
+lane_ids = waypoints_lane_ids[unique_roads_ind]
+road_starts = waypoints_road_S[unique_roads_ind]
+
+road_ends = waypoints_road_S[waypoint_index2]
 road_ends_last = road_ends[0]
-road_ends[1:] = road_ends[:-1]
-road_ends[-1] = road_ends[0]
+road_ends[:-1] = road_ends[1:]
+road_ends[-1] = road_ends_last
 road_dir = np.zeros_like(road_ids)
-road_c = np.zeros_like(road_ids)
 
 for i in range(len(road_ids)):
+    try:
+        road_dir[i] = (road_ends[i] - road_starts[i])/np.abs(road_ends[i] - road_starts[i])
+        
+    except:
+        continue
+
+
+
+road_list = []
+for i in range(len(road_ids)):
+    # if road_ids[i] == 69 and lane_ids[i]==-1:
+    #     continue
+    if int(road_dir[i]) == -1:
+        road_list.append(["R"+str(road_ids[i])+"L"+str(lane_ids[i])+'end',"R"+str(road_ids[i])+"L"+str(lane_ids[i])+'start'])
+    else:  
+        road_list.append(["R"+str(road_ids[i])+"L"+str(lane_ids[i])+'start',"R"+str(road_ids[i])+"L"+str(lane_ids[i])+'end'])
+
+print(road_list)
+
+path_list = []
+for i in range(1,len(road_list)):
+    start = road_list[i-1][1]
+    end = road_list[i][0]
+
+    path = nx.shortest_path(G, source=start, target=end)
+    # print(start,end)
+    # print(path)
+    # print()
+    path_list+=(path[1:-1])
+
+# path_list
+
+route = np.zeros((len(path_list),3))
+for i,string in enumerate(path_list):
+    route[i,0] = int(string[string.find("R")+1:string.find("L")])
+    route[i,1] = int(string[string.find("L")+1:string.find("S")])
+    
+    route[i,2] = float(string[string.find("S")+1:])
+
+np.save('/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route.npy',route)
+
+path_list_array = np.array(path_list)
+ind = None
+i=0
+while ind == None:
 	try:
-		road_dir[i] = (road_ends[i] - road_starts[i])/np.abs(road_ends[i] - road_starts[i])
-		road_c[i] = (road_ends[i] + road_starts[i])/2
+		ind = np.where(path_list_array == path_list_array[i])[0][1]
 	except:
-		continue
+		i+=1
+    
+print()
+if path_list_array[0][:string.find("S")]!=path_list_array[1][:string.find("S")]:
+	route = route[1+i:ind+1,:]
+else:
+	# ind = np.where(path_list_array == path_list_array[0])[0][2]
+	route = route[i:ind,:]
+# print(route)
+  
+# stop
+ind-=i
+route1 = route[np.int16(np.array(range(0,ind//2))*2)]
 
-print(road_ids, road_dir)
-w0 = topology[:,0]
-w0 = w0.astype(int)
-w1 = topology[:,8]
-w1 = w1.astype(int)
+route2 = route[np.int16(np.array(range(0,ind//2))*2+1)]
 
-w0_s = np.round(topology[:,1],2)
-w1_s = np.round(topology[:,9],2)
+route3 = np.hstack((route1,route2))
+print(route1.shape,route2.shape,np.hstack((route1,route2)).shape)
+np.savetxt("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route.csv", route3[:,np.array([0,1,2,-1])], delimiter=",")
+# print(route3[:,np.array([0,1,2,-1])])
 
-w=np.hstack((w0,w1))
-w_s=np.hstack((w0_s,w1_s))
+data = np.loadtxt('/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/MapTopology.txt',float,delimiter=',',skiprows=1)
+# drove = np.loadtxt('RoadNetwrok2_verify.csv',float,delimiter=',',skiprows=1)
+# headings = np.loadtxt('MapTopology2.txt',str,delimiter=',',max_rows=1)
 
-w_a = np.vstack((w,w_s))
-w_u = np.unique(w)
+id_road = data[:,0]
+s = data[:,1]
+id_lane = data[:,2]
+x = data[:,3]
+y = data[:,4]
 
-
-import networkx as nx
-G = nx.Graph()
-
-# road_lengths = []
-for road in w_u:
-	ind = np.where(w_a[0,:]==road)[0]
-	# road_lengths.append(np.unique(w_a[1,:]))
-	w_a_u = np.unique(w_a[1,ind])
-	for j in w_a_u:
-		node_name = str(road)+"_" + str(j)
-		G.add_node(node_name)
-	for j in range(len(w_a_u)-1):
-		node_start = str(road)+"_" + str(w_a_u[j])
-		node_end = str(road)+"_" + str(w_a_u[j+1])
-		G.add_edge(node_start,node_end)
-	node_start = str(road)+"_" + str(w_a_u[0])
-	node_end = str(road)+"_" + str(w_a_u[-1])
-	G.add_edge(str(road)+"_start",node_start)
-	G.add_edge(str(road)+"_end",node_end)
-
-w_top = np.vstack((w0,w0_s,w1,w1_s))
-# print(topology[:,0])
-for i in range(w_top.shape[1]):
-	node_start = str(int(w_top[0,i]))+"_" + str(w_top[1,i])
-	node_end = str(int(w_top[2,i]))+"_" + str(w_top[3,i])
-	# print(node_start,node_end)
-	G.add_edge(node_start,node_end)
-	
-# print(G['1_50.91'])
-path = nx.shortest_path(G,"2_start","1_end")
-print(path)
-print(road_ids, road_starts, road_ends)
-# for i in range(len(road_ids)):
-# 	road = road_ids[i]
-# 	ind_w0 = np.where(w0 == road)[0]
-# 	ind_w1 = np.where(w1 == road)[0]
-# 	w0_i = w0[ind_w0]
-# 	w1_i = w1[ind_w1]
-
-# 	w0_si = w0_s[ind_w0]
-# 	w1_si = w1_s[ind_w1]
-# 	if road_dir[i] == 1:
-# 		indw0 = np.where(w0_si > road_c[i])[0]
-# 		indw1 = np.where(w1_si > road_c[i])[0]
-# 	elif road_dir[i] == -1:
-# 		indw0 = np.where(w0_si < road_c[i])[0]
-# 		indw1 = np.where(w1_si < road_c[i])[0]
+fig, ax = plt.subplots()
+ax.set_aspect('equal')
 
 
+for road_id in np.unique(id_road):
+    ind = np.where(id_road==road_id)
+    
+    s_r = s[ind]
+    x_r=x[ind]
+    y_r=y[ind]
+    for lane_id in np.unique(id_lane[ind]):
+        ind1 = np.where(id_lane[ind]==lane_id)[0]
+        ax.plot(x_r[ind1],y_r[ind1],'k')
+ax.set_ylim([y.max()+5,y.min()-5])
+ax.set_xlim([x.min()-5,x.max()+5])
+# ax.set_axis_off()
+
+x_route = []
+y_route = []
+s_route = []
+road_id_route = []
+lane_id_route = []
+# print(route[:,0].shape[0])
+# legend_list = []
+for i in range(route[:,0].shape[0]):
+    road_id = route[i,0]
+
+    ind = np.where(id_road==road_id)
+    
+    
+    s_r = s[ind]
+    x_r=x[ind]
+    y_r=y[ind]
+    
+    ind1 = np.where(id_lane[ind]==route[i,1])[0]
+
+    s_r=s_r[ind1]
+    # ax.plot(x_r[ind1],y_r[ind1],'r')
+    if route[i-1,0] == route[i,0]:
+        # print(path_list[i])
+        if route[i-1,2] < route[i,2]:
+            try:
+                ind_s0 = np.where(s_r == s_r[np.where(s_r <= route[i-1,2])[0]].max())[0][0]
+            except:
+                ind_s0 = 0
+            try:
+                ind_s1 = np.where(s_r == s_r[np.where(s_r >= route[i,2])[0]].min())[0][0]
+            except:
+                ind_s1 = -1
+            sort_ind = np.argsort(s_r[ind_s0:ind_s1])
+        else:
+        
+            try:
+                ind_s0 = np.where(s_r == s_r[np.where(s_r <= route[i,2])[0]].max())[0][0]
+            except:
+                ind_s0 = 0
+            try:
+                ind_s1 = np.where(s_r == s_r[np.where(s_r >= route[i-1,2])[0]].min())[0][0]
+            except:
+                ind_s1 = -1
+            sort_ind = np.argsort(s_r[ind_s0:ind_s1])
+            
+                    
+        
+        x_r = x_r[ind1]
+        y_r = y_r[ind1]
+        x_r = x_r[ind_s0:ind_s1]
+        y_r = y_r[ind_s0:ind_s1]
+        s_r = s_r[ind_s0:ind_s1]
+        x_route += list(x_r[sort_ind])
+        y_route += list(y_r[sort_ind])
+        s_route += list(s_r[sort_ind])
+        road_id_route += list(np.ones_like(np.array(s_r[sort_ind]))*road_id)
+        lane_id_route += list(np.ones_like(np.array(s_r[sort_ind]))*route[i,1])
+        # legend_list.append(path_list[i])
+        ax.plot(x_r[sort_ind],y_r[sort_ind],'r',zorder=4)
+        # plt.pause(1)
+    
+ax.plot(np.float16(road_waypoints[:,7]),np.float16(road_waypoints[:,8]),'b',zorder = 0)
+# plt.legend(legend_list)
+plt.show()
+
+route_path = np.array([x_route,y_route,road_id_route,lane_id_route,s_route])
+# print(route_path.shape)
+np.savetxt("/home/labstudent/carla/PythonAPI/isacc_gh_testing/Data/route_path.csv", route_path.T, delimiter=",")
