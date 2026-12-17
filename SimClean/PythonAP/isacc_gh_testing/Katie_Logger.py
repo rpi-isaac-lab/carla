@@ -281,7 +281,11 @@ class Waypoint_Finder(object):
 						lane_change -= 1
 					if self.right_turn_signal:
 						lane_change += 1
-
+					# try:
+					# 	# print("Logger", self.vec_throttle, self.user_throttle, self.auto_throttle)
+					# 	# print("Logger weight",round((self.user_steer-self.vec_steer)/(self.user_steer-self.auto_steer),2))
+					# except:
+					# 	cat=3
 					f.write("{},{},".format(self.simulation_time,self.lapcount))
 					f.write("{},{},{},{},{},".format(self.latdistance,self.score,self.laneinvade,self.collision,lane_change))
 					f.write("{},{},{},".format(self.vec_steer,self.user_steer,self.auto_steer))
@@ -351,7 +355,7 @@ class Waypoint_Finder(object):
 		elif brakeCmd > 1:
 			brakeCmd = 1
 		
-		return -steerCmd, throttleCmd, brakeCmd
+		return steerCmd, throttleCmd, brakeCmd
 	
 	
 	def find_waypoints(self,vehicle,map,number=200,max_dist=20,inclusive=None):
